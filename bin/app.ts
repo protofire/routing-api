@@ -9,13 +9,11 @@ import { CodeBuildStep, CodePipeline, CodePipelineSource } from 'aws-cdk-lib/pip
 import { Construct } from 'constructs'
 import dotenv from 'dotenv'
 import 'source-map-support/register'
-// import { SUPPORTED_CHAINS } from '../lib/handlers/injector-sor'
+import { SUPPORTED_CHAINS } from '../lib/handlers/injector-sor'
 import { STAGE } from '../lib/util/stage'
 import { RoutingAPIStack } from './stacks/routing-api-stack'
 
 dotenv.config()
-// TODO: revert
-const SUPPORTED_CHAINS = [ChainId.ABSTRACT_MAINNET, ChainId.ANIME]
 
 export class RoutingAPIStage extends Stage {
   public readonly url: CfnOutput
@@ -43,7 +41,7 @@ export class RoutingAPIStage extends Stage {
       decentralizedNetworkApiKey?: string
       uniGraphQLEndpoint: string
       uniGraphQLHeaderOrigin: string
-    },
+    }
   ) {
     super(scope, id, props)
     const {
@@ -240,8 +238,6 @@ export class RoutingAPIPipeline extends Stack {
       'WEB3_RPC_GATEWAY_11124',
       // Abstract mainnet
       'WEB3_RPC_GATEWAY_2741',
-      // Zero
-      'WEB3_RPC_GATEWAY_543210',
       // CUSTOM Base
       'WEB3_RPC_GATEWAY_8453',
       // BOB
@@ -258,6 +254,10 @@ export class RoutingAPIPipeline extends Stack {
       // ANIME TESTNET
       'WEB3_RPC_GATEWAY_6900',
       'WEB3_RPC_GATEWAY_69000',
+      // FLOW TESTNET
+      'WEB3_RPC_GATEWAY_545',
+      // Flow Mainnet
+      'WEB3_RPC_GATEWAY_747',
     ]
     for (const provider of RPC_GATEWAY_PROVIDERS) {
       jsonRpcProviders[provider] = jsonRpcProvidersSecret.secretValueFromJson(provider).toString()
@@ -324,7 +324,7 @@ export class RoutingAPIPipeline extends Stack {
     const slackChannel = chatbot.SlackChannelConfiguration.fromSlackChannelConfigurationArn(
       this,
       'SlackChannel',
-      'arn:aws:chatbot::644039819003:chat-configuration/slack-channel/eng-ops-slack-chatbot',
+      'arn:aws:chatbot::644039819003:chat-configuration/slack-channel/eng-ops-slack-chatbot'
     )
 
     pipeline.buildPipeline()
@@ -336,7 +336,7 @@ export class RoutingAPIPipeline extends Stack {
   private addIntegTests(
     sourceArtifact: cdk.pipelines.CodePipelineSource,
     routingAPIStage: RoutingAPIStage,
-    applicationStage: cdk.pipelines.StageDeployment,
+    applicationStage: cdk.pipelines.StageDeployment
   ) {
     const testAction = new CodeBuildStep(`IntegTests-${routingAPIStage.stageName}`, {
       projectName: `IntegTests-${routingAPIStage.stageName}`,
@@ -388,7 +388,6 @@ const jsonRpcProviders = {
   WEB3_RPC_8453: process.env.WEB3_RPC_8453!,
   WEB3_RPC_324: process.env.WEB3_RPC_324!,
   WEB3_RPC_11124: process.env.WEB3_RPC_11124!,
-  WEB3_RPC_543210: process.env.WEB3_RPC_543210!,
   WEB3_RPC_60808: process.env.WEB3_RPC_60808!,
   WEB3_RPC_7560: process.env.WEB3_RPC_7560!,
   WEB3_RPC_360: process.env.WEB3_RPC_360!,
@@ -399,6 +398,8 @@ const jsonRpcProviders = {
   WEB3_RPC_69000: process.env.WEB3_RPC_69000!,
   WEB3_RPC_6900: process.env.WEB3_RPC_6900!,
   WEB3_RPC_34443: process.env.WEB3_RPC_34443!,
+  WEB3_RPC_545: process.env.WEB3_RPC_545!,
+  WEB3_RPC_747: process.env.WEB3_RPC_747!,
   // The followings are for RPC Gateway
   // Optimism
   // INFURA_10: process.env.INFURA_10!,
@@ -447,8 +448,6 @@ const jsonRpcProviders = {
   // Abstract
   WEB3_RPC_GATEWAY_11124: process.env.WEB3_RPC_GATEWAY_11124!,
   WEB3_RPC_GATEWAY_2741: process.env.WEB3_RPC_GATEWAY_2741!,
-  // Zero
-  WEB3_RPC_GATEWAY_543210: process.env.WEB3_RPC_GATEWAY_543210!,
   // CUSTOM Base
   WEB3_RPC_GATEWAY_8453: process.env.WEB3_RPC_GATEWAY_8453!,
   // BOB
@@ -468,6 +467,10 @@ const jsonRpcProviders = {
   WEB3_RPC_GATEWAY_6900: process.env.WEB3_RPC_GATEWAY_6900!,
   // MODE
   WEB3_RPC_GATEWAY_34443: process.env.WEB3_RPC_GATEWAY_34443!,
+  // FLOW TESTNET
+  WEB3_RPC_GATEWAY_545: process.env.WEB3_RPC_GATEWAY_545!,
+  // Flow Mainnet
+  WEB3_RPC_GATEWAY_747: process.env.WEB3_RPC_GATEWAY_747!,
 }
 
 // Local dev stack

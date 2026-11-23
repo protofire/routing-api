@@ -102,11 +102,6 @@ export const OPTIMISTIC_CACHED_ROUTES_BATCH_PARAMS: { [protocol: string]: { [cha
       gasLimitPerCall: 4_000_000,
       quoteMinSuccessRate: 0.1,
     },
-    [ChainId.ZERO]: {
-      multicallChunk: 20,
-      gasLimitPerCall: 4_000_000,
-      quoteMinSuccessRate: 0.1,
-    },
   },
   [Protocol.MIXED]: {
     ...constructSameBatchParamsMap(DEFAULT_BATCH_PARAMS),
@@ -156,11 +151,6 @@ export const OPTIMISTIC_CACHED_ROUTES_BATCH_PARAMS: { [protocol: string]: { [cha
       quoteMinSuccessRate: 0.1,
     },
     [ChainId.ABSTRACT_TESTNET]: {
-      multicallChunk: 20,
-      gasLimitPerCall: 4_000_000,
-      quoteMinSuccessRate: 0.1,
-    },
-    [ChainId.ZERO]: {
       multicallChunk: 20,
       gasLimitPerCall: 4_000_000,
       quoteMinSuccessRate: 0.1,
@@ -226,11 +216,6 @@ export const NON_OPTIMISTIC_CACHED_ROUTES_BATCH_PARAMS: { [protocol: string]: { 
       gasLimitPerCall: 4_000_000,
       quoteMinSuccessRate: 0.1,
     },
-    [ChainId.ZERO]: {
-      multicallChunk: 20,
-      gasLimitPerCall: 4_000_000,
-      quoteMinSuccessRate: 0.1,
-    },
   },
   [Protocol.MIXED]: {
     ...constructSameBatchParamsMap(DEFAULT_BATCH_PARAMS),
@@ -284,11 +269,6 @@ export const NON_OPTIMISTIC_CACHED_ROUTES_BATCH_PARAMS: { [protocol: string]: { 
       gasLimitPerCall: 4_000_000,
       quoteMinSuccessRate: 0.1,
     },
-    [ChainId.ZERO]: {
-      multicallChunk: 20,
-      gasLimitPerCall: 4_000_000,
-      quoteMinSuccessRate: 0.1,
-    },
   },
 }
 
@@ -322,10 +302,6 @@ export const GAS_ERROR_FAILURE_OVERRIDES: { [chainId: number]: FailureOverrides 
     gasLimitOverride: 6_000_000,
     multicallChunk: 10,
   },
-  [ChainId.ZERO]: {
-    gasLimitOverride: 6_000_000,
-    multicallChunk: 10,
-  },
 }
 
 export const SUCCESS_RATE_FAILURE_OVERRIDES: { [chainId: number]: FailureOverrides } = {
@@ -355,10 +331,6 @@ export const SUCCESS_RATE_FAILURE_OVERRIDES: { [chainId: number]: FailureOverrid
     multicallChunk: 10,
   },
   [ChainId.ABSTRACT_TESTNET]: {
-    gasLimitOverride: 6_000_000,
-    multicallChunk: 10,
-  },
-  [ChainId.ZERO]: {
     gasLimitOverride: 6_000_000,
     multicallChunk: 10,
   },
@@ -439,6 +411,8 @@ export const NEW_QUOTER_DEPLOY_BLOCK: { [chainId in ChainId]: number } = {
   [ChainId.ANIME]: -1,
   [ChainId.ANIME_TESTNET]: -1,
   [ChainId.MODE]: -1,
+  [ChainId.FLOW_TESTNET]: -1,
+  [ChainId.FLOW_MAINNET]: -1,
 }
 
 // 0 threshold means it's not deployed yet
@@ -479,6 +453,8 @@ export const LIKELY_OUT_OF_GAS_THRESHOLD: { [chainId in ChainId]: number } = {
   [ChainId.ANIME]: 0,
   [ChainId.ANIME_TESTNET]: 0,
   [ChainId.MODE]: 0,
+  [ChainId.FLOW_TESTNET]: 0,
+  [ChainId.FLOW_MAINNET]: 0,
 }
 
 // TODO: Move this new addresses to SOR

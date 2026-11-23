@@ -133,9 +133,6 @@ export function generateProviderUrl(key: string, value: string): string {
     case 'WEB3_RPC_GATEWAY_11124': {
       return tokens[0]
     }
-    case 'WEB3_RPC_GATEWAY_543210': {
-      return tokens[0]
-    }
     case 'WEB3_RPC_GATEWAY_8453': {
       return tokens[0]
     }
@@ -167,6 +164,12 @@ export function generateProviderUrl(key: string, value: string): string {
       return tokens[0]
     }
     case 'WEB3_RPC_GATEWAY_34443': {
+      return tokens[0]
+    }
+    case 'WEB3_RPC_GATEWAY_545': {
+      return tokens[0]
+    }
+    case 'WEB3_RPC_GATEWAY_747': {
       return tokens[0]
     }
   }

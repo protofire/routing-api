@@ -25,6 +25,8 @@ import {
   USDC_BNB,
   USDC_BOB,
   USDC_CYBER,
+  USDC_FLOW_TESTNET,
+  USDF_FLOW_MAINNET,
   USDC_GOERLI,
   USDC_INK,
   USDC_MAINNET,
@@ -37,7 +39,6 @@ import {
   USDC_REDSTONE_GARNET,
   USDC_SEPOLIA,
   USDC_SHAPE,
-  USDC_ZERO,
   USDC_ZORA,
   USDCE_ZKSYNC,
   USDT_ARBITRUM,
@@ -152,8 +153,6 @@ export const USDC_ON = (chainId: ChainId): Token => {
       return USDCE_ZKSYNC
     case ChainId.ABSTRACT_TESTNET:
       return USDC_ABSTRACT_TESTNET
-    case ChainId.ZERO:
-      return USDC_ZERO
     case ChainId.BOB:
       return USDC_BOB
     case ChainId.CYBER:
@@ -174,6 +173,10 @@ export const USDC_ON = (chainId: ChainId): Token => {
       return USDC_MODE
     case ChainId.ANIME:
       return USDC_ANIME
+    case ChainId.FLOW_TESTNET:
+      return USDC_FLOW_TESTNET
+    case ChainId.FLOW_MAINNET:
+      return USDF_FLOW_MAINNET
     default:
       throw new Error(`Chain id: ${chainId} not supported`)
   }
