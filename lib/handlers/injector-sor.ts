@@ -100,7 +100,6 @@ export const SUPPORTED_CHAINS: ChainId[] = [
   // ChainId.ZORA,
   // ChainId.ZKSYNC,
   ChainId.ABSTRACT_MAINNET,
-  ChainId.ANIME,
   ChainId.SHAPE,
   ChainId.INK,
   ChainId.BOB,
