@@ -251,8 +251,6 @@ export class RoutingAPIPipeline extends Stack {
       // REDSTONE
       'WEB3_RPC_GATEWAY_690',
       'WEB3_RPC_GATEWAY_17069',
-      // ANIME TESTNET
-      'WEB3_RPC_GATEWAY_6900',
       // FLOW TESTNET
       'WEB3_RPC_GATEWAY_545',
       // Flow Mainnet
@@ -394,7 +392,6 @@ const jsonRpcProviders = {
   WEB3_RPC_690: process.env.WEB3_RPC_690!,
   WEB3_RPC_17069: process.env.WEB3_RPC_17069!,
   WEB3_RPC_2741: process.env.WEB3_RPC_2741!,
-  WEB3_RPC_6900: process.env.WEB3_RPC_6900!,
   WEB3_RPC_34443: process.env.WEB3_RPC_34443!,
   WEB3_RPC_545: process.env.WEB3_RPC_545!,
   WEB3_RPC_747: process.env.WEB3_RPC_747!,
@@ -459,8 +456,6 @@ const jsonRpcProviders = {
   // REDSTONE
   WEB3_RPC_GATEWAY_690: process.env.WEB3_RPC_GATEWAY_690!,
   WEB3_RPC_GATEWAY_17069: process.env.WEB3_RPC_GATEWAY_17069!,
-  // ANIME TESTNET
-  WEB3_RPC_GATEWAY_6900: process.env.WEB3_RPC_GATEWAY_6900!,
   // MODE
   WEB3_RPC_GATEWAY_34443: process.env.WEB3_RPC_GATEWAY_34443!,
   // FLOW TESTNET
