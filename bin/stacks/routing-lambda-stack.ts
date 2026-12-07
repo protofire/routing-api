@@ -29,8 +29,8 @@ export interface RoutingLambdaStackProps extends cdk.NestedStackProps {
   tenderlyAccessKey: string
   tenderlyNodeApiKey: string
   chatbotSNSArn?: string
-  // Create alarms and Lambda Insights (default: true)
-  enableMonitoring?: boolean
+  enableAlarms?: boolean // CloudWatch alarms (default: true)
+  enableLambdaInsights?: boolean // Lambda Insights layer and IAM policy (default: true)
   routesDynamoDb: aws_dynamodb.Table
   routesDbCachingRequestFlagDynamoDb: aws_dynamodb.Table
   cachedRoutesDynamoDb: aws_dynamodb.Table
@@ -59,7 +59,8 @@ export class RoutingLambdaStack extends cdk.NestedStack {
       provisionedConcurrency,
       ethGasStationInfoUrl,
       chatbotSNSArn,
-      enableMonitoring = true,
+      enableAlarms = true,
+      enableLambdaInsights = true,
       tenderlyUser,
       tenderlyProject,
       tenderlyAccessKey,
@@ -86,7 +87,7 @@ export class RoutingLambdaStack extends cdk.NestedStack {
       managedPolicies: [
         aws_iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaBasicExecutionRole'),
         aws_iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaRole'),
-        ...(enableMonitoring
+        ...(enableLambdaInsights
           ? [aws_iam.ManagedPolicy.fromAwsManagedPolicyName('CloudWatchLambdaInsightsExecutionRolePolicy')]
           : []),
         aws_iam.ManagedPolicy.fromAwsManagedPolicyName('AWSXRayDaemonWriteAccess'),
@@ -160,7 +161,7 @@ export class RoutingLambdaStack extends cdk.NestedStack {
         GQL_H_ORGN: uniGraphQLHeaderOrigin,
         ...jsonRpcProviders,
       },
-      layers: enableMonitoring
+      layers: enableLambdaInsights
         ? [
             aws_lambda.LayerVersion.fromLayerVersionArn(
               this,
@@ -173,7 +174,7 @@ export class RoutingLambdaStack extends cdk.NestedStack {
       logRetention: RetentionDays.TWO_WEEKS,
     })
 
-    if (enableMonitoring) {
+    if (enableAlarms) {
       const lambdaAlarmErrorRate = new aws_cloudwatch.Alarm(this, 'RoutingAPI-LambdaErrorRate', {
         metric: new aws_cloudwatch.MathExpression({
           expression: 'errors / invocations',

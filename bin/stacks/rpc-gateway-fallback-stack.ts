@@ -10,22 +10,21 @@ import * as aws_dynamodb from 'aws-cdk-lib/aws-dynamodb'
 
 export interface RpcGatewayFallbackStackPros extends cdk.NestedStackProps {
   rpcProviderHealthStateDynamoDb: aws_dynamodb.Table
-  // Attach Lambda Insights to the fallback Lambda (default: true)
-  enableMonitoring?: boolean
+  enableLambdaInsights?: boolean // Lambda Insights layer and IAM policy (default: true)
 }
 
 export class RpcGatewayFallbackStack extends cdk.NestedStack {
   constructor(scope: Construct, name: string, props: RpcGatewayFallbackStackPros) {
     super(scope, name, props)
 
-    const { enableMonitoring = true } = props
+    const { enableLambdaInsights = true } = props
 
     const lambdaRole = new aws_iam.Role(this, 'ProviderFallbackLambdaRole', {
       assumedBy: new aws_iam.ServicePrincipal('lambda.amazonaws.com'),
       managedPolicies: [
         aws_iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaBasicExecutionRole'),
         aws_iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaRole'),
-        ...(enableMonitoring
+        ...(enableLambdaInsights
           ? [aws_iam.ManagedPolicy.fromAwsManagedPolicyName('CloudWatchLambdaInsightsExecutionRolePolicy')]
           : []),
         aws_iam.ManagedPolicy.fromAwsManagedPolicyName('AWSXRayDaemonWriteAccess'),
@@ -49,7 +48,7 @@ export class RpcGatewayFallbackStack extends cdk.NestedStack {
         minify: true,
         sourceMap: true,
       },
-      layers: enableMonitoring
+      layers: enableLambdaInsights
         ? [
             aws_lambda.LayerVersion.fromLayerVersionArn(
               this,

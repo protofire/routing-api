@@ -25,8 +25,8 @@ export interface RoutingCachingStackProps extends cdk.NestedStackProps {
   pinata_secret?: string
   hosted_zone?: string
   chatbotSNSArn?: string
-  // Create alarms and Lambda Insights (default: true)
-  enableMonitoring?: boolean
+  enableAlarms?: boolean // CloudWatch alarms (default: true)
+  enableLambdaInsights?: boolean // Lambda Insights layer (default: true)
   alchemyQueryKey?: string
   decentralizedNetworkApiKey?: string
 }
@@ -47,7 +47,13 @@ export class RoutingCachingStack extends cdk.NestedStack {
   constructor(scope: Construct, name: string, props: RoutingCachingStackProps) {
     super(scope, name, props)
 
-    const { chatbotSNSArn, alchemyQueryKey, decentralizedNetworkApiKey, enableMonitoring = true } = props
+    const {
+      chatbotSNSArn,
+      alchemyQueryKey,
+      decentralizedNetworkApiKey,
+      enableAlarms = true,
+      enableLambdaInsights = true,
+    } = props
 
     const chatBotTopic = chatbotSNSArn ? aws_sns.Topic.fromTopicArn(this, 'ChatbotTopic', chatbotSNSArn) : undefined
 
@@ -128,7 +134,7 @@ export class RoutingCachingStack extends cdk.NestedStack {
             sourceMap: true,
           },
           description: `Pool Cache Lambda for Chain with ChainId ${chainId} and Protocol ${protocol}`,
-          layers: enableMonitoring ? [lambdaLayerVersion] : [],
+          layers: enableLambdaInsights ? [lambdaLayerVersion] : [],
           tracing: aws_lambda.Tracing.ACTIVE,
           environment: {
             POOL_CACHE_BUCKET: this.poolCacheBucket.bucketName,
@@ -148,7 +154,7 @@ export class RoutingCachingStack extends cdk.NestedStack {
       })
       this.poolCacheBucket2.grantReadWrite(lambda)
       this.poolCacheBucket3.grantReadWrite(lambda)
-      if (enableMonitoring) {
+      if (enableAlarms) {
         const lambdaAlarmErrorRate = new aws_cloudwatch.Alarm(
           this,
           `RoutingAPI-SEV4-PoolCacheToS3LambdaErrorRate-ChainId${chainId}-Protocol${protocol}`,
@@ -203,7 +209,7 @@ export class RoutingCachingStack extends cdk.NestedStack {
           sourceMap: true,
         },
         description: 'IPFS Pool Cache Lambda',
-        layers: enableMonitoring
+        layers: enableLambdaInsights
           ? [
               aws_lambda.LayerVersion.fromLayerVersionArn(
                 this,
@@ -240,7 +246,7 @@ export class RoutingCachingStack extends cdk.NestedStack {
           sourceMap: true,
         },
         description: 'Clean IPFS Pool Cache Lambda',
-        layers: enableMonitoring
+        layers: enableLambdaInsights
           ? [
               aws_lambda.LayerVersion.fromLayerVersionArn(
                 this,
@@ -264,7 +270,7 @@ export class RoutingCachingStack extends cdk.NestedStack {
       })
     }
 
-    if (chatBotTopic && enableMonitoring) {
+    if (chatBotTopic && enableAlarms) {
       if (stage == 'beta' || stage == 'prod') {
         const lambdaIpfsAlarmErrorRate = new aws_cloudwatch.Alarm(this, 'RoutingAPI-PoolCacheToIPFSLambdaError', {
           metric: this.ipfsPoolCachingLambda.metricErrors({
@@ -292,7 +298,7 @@ export class RoutingCachingStack extends cdk.NestedStack {
         minify: true,
         sourceMap: true,
       },
-      layers: enableMonitoring
+      layers: enableLambdaInsights
         ? [
             aws_lambda.LayerVersion.fromLayerVersionArn(
               this,

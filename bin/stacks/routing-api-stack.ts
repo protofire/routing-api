@@ -37,10 +37,12 @@ export class RoutingAPIStack extends cdk.Stack {
       jsonRpcProviders: { [chainName: string]: string }
       provisionedConcurrency: number
       throttlingOverride?: string
-      // Create dashboards, alarms and Lambda Insights (default: true)
-      enableMonitoring?: boolean
-      // Create the WAF IP throttling Web ACL for API Gateway (default: true)
-      enableWaf?: boolean
+      // Optional infra parts, all enabled by default (see bin/app.ts for the matching env vars)
+      enableDashboards?: boolean // CloudWatch dashboards
+      enableContributorInsights?: boolean // CloudWatch Contributor Insights rules
+      enableAlarms?: boolean // CloudWatch alarms (RPC provider fallback alarms are not affected)
+      enableLambdaInsights?: boolean // Lambda Insights layer and IAM policy
+      enableWaf?: boolean // WAF IP throttling Web ACL on API Gateway
       ethGasStationInfoUrl: string
       chatbotSNSArn?: string
       stage: string
@@ -66,7 +68,10 @@ export class RoutingAPIStack extends cdk.Stack {
       jsonRpcProviders,
       provisionedConcurrency,
       throttlingOverride,
-      enableMonitoring = true,
+      enableDashboards = true,
+      enableContributorInsights = true,
+      enableAlarms = true,
+      enableLambdaInsights = true,
       enableWaf = true,
       ethGasStationInfoUrl,
       chatbotSNSArn,
@@ -98,7 +103,8 @@ export class RoutingAPIStack extends cdk.Stack {
       ipfsPoolCachingLambda,
     } = new RoutingCachingStack(this, 'RoutingCachingStack', {
       chatbotSNSArn,
-      enableMonitoring,
+      enableAlarms,
+      enableLambdaInsights,
       stage,
       route53Arn,
       pinata_key,
@@ -130,7 +136,8 @@ export class RoutingAPIStack extends cdk.Stack {
       provisionedConcurrency,
       ethGasStationInfoUrl,
       chatbotSNSArn,
-      enableMonitoring,
+      enableAlarms,
+      enableLambdaInsights,
       tenderlyUser,
       tenderlyProject,
       tenderlyAccessKey,
@@ -255,19 +262,27 @@ export class RoutingAPIStack extends cdk.Stack {
       })
     }
 
-    if (enableMonitoring) {
+    // Holds both the dashboards and the Contributor Insights rules
+    if (enableDashboards || enableContributorInsights) {
       new RoutingDashboardStack(this, 'RoutingDashboardStack', {
         apiName: api.restApiName,
         routingLambdaName: routingLambda.functionName,
         poolCacheLambdaNameArray,
         ipfsPoolCacheLambdaName: ipfsPoolCachingLambda ? ipfsPoolCachingLambda.functionName : undefined,
+        enableDashboards,
+        enableContributorInsights,
       })
+    }
 
+    if (enableDashboards) {
       new RpcGatewayDashboardStack(this, 'RpcGatewayDashboardStack')
     }
 
-    // Not gated by enableMonitoring: its alarms trigger the RPC provider fallback Lambda (functional, not monitoring).
-    new RpcGatewayFallbackStack(this, 'RpcGatewayFallbackStack', { rpcProviderHealthStateDynamoDb, enableMonitoring })
+    // Not gated by enableAlarms: its alarms trigger the RPC provider fallback Lambda (functional, not monitoring).
+    new RpcGatewayFallbackStack(this, 'RpcGatewayFallbackStack', {
+      rpcProviderHealthStateDynamoDb,
+      enableLambdaInsights,
+    })
 
     const lambdaIntegration = new aws_apigateway.LambdaIntegration(routingLambdaAlias)
 
@@ -279,7 +294,7 @@ export class RoutingAPIStack extends cdk.Stack {
     })
     quote.addMethod('GET', lambdaIntegration)
 
-    if (enableMonitoring) {
+    if (enableAlarms) {
       // All alarms default to GreaterThanOrEqualToThreshold for when to be triggered.
       const apiAlarm5xxSev2 = new aws_cloudwatch.Alarm(this, 'RoutingAPI-SEV2-5XXAlarm', {
         alarmName: 'RoutingAPI-SEV2-5XX',
