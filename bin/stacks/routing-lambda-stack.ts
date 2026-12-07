@@ -29,6 +29,8 @@ export interface RoutingLambdaStackProps extends cdk.NestedStackProps {
   tenderlyAccessKey: string
   tenderlyNodeApiKey: string
   chatbotSNSArn?: string
+  // Create alarms and Lambda Insights (default: true)
+  enableMonitoring?: boolean
   routesDynamoDb: aws_dynamodb.Table
   routesDbCachingRequestFlagDynamoDb: aws_dynamodb.Table
   cachedRoutesDynamoDb: aws_dynamodb.Table
@@ -57,6 +59,7 @@ export class RoutingLambdaStack extends cdk.NestedStack {
       provisionedConcurrency,
       ethGasStationInfoUrl,
       chatbotSNSArn,
+      enableMonitoring = true,
       tenderlyUser,
       tenderlyProject,
       tenderlyAccessKey,
@@ -83,7 +86,9 @@ export class RoutingLambdaStack extends cdk.NestedStack {
       managedPolicies: [
         aws_iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaBasicExecutionRole'),
         aws_iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaRole'),
-        aws_iam.ManagedPolicy.fromAwsManagedPolicyName('CloudWatchLambdaInsightsExecutionRolePolicy'),
+        ...(enableMonitoring
+          ? [aws_iam.ManagedPolicy.fromAwsManagedPolicyName('CloudWatchLambdaInsightsExecutionRolePolicy')]
+          : []),
         aws_iam.ManagedPolicy.fromAwsManagedPolicyName('AWSXRayDaemonWriteAccess'),
       ],
     })
@@ -155,50 +160,54 @@ export class RoutingLambdaStack extends cdk.NestedStack {
         GQL_H_ORGN: uniGraphQLHeaderOrigin,
         ...jsonRpcProviders,
       },
-      layers: [
-        aws_lambda.LayerVersion.fromLayerVersionArn(
-          this,
-          'InsightsLayer',
-          `arn:aws:lambda:${region}:580247275435:layer:LambdaInsightsExtension:14`
-        ),
-      ],
+      layers: enableMonitoring
+        ? [
+            aws_lambda.LayerVersion.fromLayerVersionArn(
+              this,
+              'InsightsLayer',
+              `arn:aws:lambda:${region}:580247275435:layer:LambdaInsightsExtension:14`
+            ),
+          ]
+        : [],
       tracing: aws_lambda.Tracing.ACTIVE,
       logRetention: RetentionDays.TWO_WEEKS,
     })
 
-    const lambdaAlarmErrorRate = new aws_cloudwatch.Alarm(this, 'RoutingAPI-LambdaErrorRate', {
-      metric: new aws_cloudwatch.MathExpression({
-        expression: 'errors / invocations',
-        usingMetrics: {
-          errors: this.routingLambda.metricErrors({
-            period: Duration.minutes(5),
-            statistic: 'avg',
-          }),
-          invocations: this.routingLambda.metricInvocations({
-            period: Duration.minutes(5),
-            statistic: 'avg',
-          }),
-        },
-      }),
-      threshold: 0.05,
-      evaluationPeriods: 3,
-    })
+    if (enableMonitoring) {
+      const lambdaAlarmErrorRate = new aws_cloudwatch.Alarm(this, 'RoutingAPI-LambdaErrorRate', {
+        metric: new aws_cloudwatch.MathExpression({
+          expression: 'errors / invocations',
+          usingMetrics: {
+            errors: this.routingLambda.metricErrors({
+              period: Duration.minutes(5),
+              statistic: 'avg',
+            }),
+            invocations: this.routingLambda.metricInvocations({
+              period: Duration.minutes(5),
+              statistic: 'avg',
+            }),
+          },
+        }),
+        threshold: 0.05,
+        evaluationPeriods: 3,
+      })
 
-    const lambdaThrottlesErrorRate = new aws_cloudwatch.Alarm(this, 'RoutingAPI-LambdaThrottles', {
-      metric: this.routingLambda.metricThrottles({
-        period: Duration.minutes(5),
-        statistic: 'sum',
-      }),
-      threshold: 10,
-      evaluationPeriods: 3,
-    })
+      const lambdaThrottlesErrorRate = new aws_cloudwatch.Alarm(this, 'RoutingAPI-LambdaThrottles', {
+        metric: this.routingLambda.metricThrottles({
+          period: Duration.minutes(5),
+          statistic: 'sum',
+        }),
+        threshold: 10,
+        evaluationPeriods: 3,
+      })
 
-    if (chatbotSNSArn) {
-      const chatBotTopic = aws_sns.Topic.fromTopicArn(this, 'ChatbotTopic', chatbotSNSArn)
+      if (chatbotSNSArn) {
+        const chatBotTopic = aws_sns.Topic.fromTopicArn(this, 'ChatbotTopic', chatbotSNSArn)
 
-      lambdaAlarmErrorRate.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+        lambdaAlarmErrorRate.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
 
-      lambdaThrottlesErrorRate.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+        lambdaThrottlesErrorRate.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+      }
     }
 
     const enableProvisionedConcurrency = provisionedConcurrency > 0

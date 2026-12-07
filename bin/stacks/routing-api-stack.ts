@@ -37,6 +37,10 @@ export class RoutingAPIStack extends cdk.Stack {
       jsonRpcProviders: { [chainName: string]: string }
       provisionedConcurrency: number
       throttlingOverride?: string
+      // Create dashboards, alarms and Lambda Insights (default: true)
+      enableMonitoring?: boolean
+      // Create the WAF IP throttling Web ACL for API Gateway (default: true)
+      enableWaf?: boolean
       ethGasStationInfoUrl: string
       chatbotSNSArn?: string
       stage: string
@@ -62,6 +66,8 @@ export class RoutingAPIStack extends cdk.Stack {
       jsonRpcProviders,
       provisionedConcurrency,
       throttlingOverride,
+      enableMonitoring = true,
+      enableWaf = true,
       ethGasStationInfoUrl,
       chatbotSNSArn,
       stage,
@@ -92,6 +98,7 @@ export class RoutingAPIStack extends cdk.Stack {
       ipfsPoolCachingLambda,
     } = new RoutingCachingStack(this, 'RoutingCachingStack', {
       chatbotSNSArn,
+      enableMonitoring,
       stage,
       route53Arn,
       pinata_key,
@@ -123,6 +130,7 @@ export class RoutingAPIStack extends cdk.Stack {
       provisionedConcurrency,
       ethGasStationInfoUrl,
       chatbotSNSArn,
+      enableMonitoring,
       tenderlyUser,
       tenderlyProject,
       tenderlyAccessKey,
@@ -166,94 +174,100 @@ export class RoutingAPIStack extends cdk.Stack {
       },
     })
 
-    const ipThrottlingACL = new aws_waf.CfnWebACL(this, 'RoutingAPIIPThrottlingACL', {
-      defaultAction: { allow: {} },
-      scope: 'REGIONAL',
-      visibilityConfig: {
-        sampledRequestsEnabled: true,
-        cloudWatchMetricsEnabled: true,
-        metricName: 'RoutingAPIIPBasedThrottling',
-      },
-      customResponseBodies: {
-        RoutingAPIThrottledResponseBody: {
-          contentType: 'APPLICATION_JSON',
-          content: '{"errorCode": "TOO_MANY_REQUESTS"}',
+    if (enableWaf) {
+      const ipThrottlingACL = new aws_waf.CfnWebACL(this, 'RoutingAPIIPThrottlingACL', {
+        defaultAction: { allow: {} },
+        scope: 'REGIONAL',
+        visibilityConfig: {
+          sampledRequestsEnabled: true,
+          cloudWatchMetricsEnabled: true,
+          metricName: 'RoutingAPIIPBasedThrottling',
         },
-      },
-      name: 'RoutingAPIIPThrottling',
-      rules: [
-        {
-          name: 'ip',
-          priority: 0,
-          statement: {
-            rateBasedStatement: {
-              // Limit is per 5 mins, i.e. 200 requests every 5 mins
-              limit: throttlingOverride ? parseInt(throttlingOverride) : 200,
-              // API is of type EDGE so is fronted by Cloudfront as a proxy.
-              // Use the ip set in X-Forwarded-For by Cloudfront, not the regular IP
-              // which would just resolve to Cloudfronts IP.
-              aggregateKeyType: 'FORWARDED_IP',
-              forwardedIpConfig: {
-                headerName: 'X-Forwarded-For',
-                fallbackBehavior: 'MATCH',
-              },
-              scopeDownStatement: {
-                notStatement: {
-                  statement: {
-                    byteMatchStatement: {
-                      fieldToMatch: {
-                        singleHeader: {
-                          name: 'x-api-key',
+        customResponseBodies: {
+          RoutingAPIThrottledResponseBody: {
+            contentType: 'APPLICATION_JSON',
+            content: '{"errorCode": "TOO_MANY_REQUESTS"}',
+          },
+        },
+        name: 'RoutingAPIIPThrottling',
+        rules: [
+          {
+            name: 'ip',
+            priority: 0,
+            statement: {
+              rateBasedStatement: {
+                // Limit is per 5 mins, i.e. 200 requests every 5 mins
+                limit: throttlingOverride ? parseInt(throttlingOverride) : 200,
+                // API is of type EDGE so is fronted by Cloudfront as a proxy.
+                // Use the ip set in X-Forwarded-For by Cloudfront, not the regular IP
+                // which would just resolve to Cloudfronts IP.
+                aggregateKeyType: 'FORWARDED_IP',
+                forwardedIpConfig: {
+                  headerName: 'X-Forwarded-For',
+                  fallbackBehavior: 'MATCH',
+                },
+                scopeDownStatement: {
+                  notStatement: {
+                    statement: {
+                      byteMatchStatement: {
+                        fieldToMatch: {
+                          singleHeader: {
+                            name: 'x-api-key',
+                          },
                         },
+                        positionalConstraint: 'EXACTLY',
+                        searchString: internalApiKey,
+                        textTransformations: [
+                          {
+                            type: 'NONE',
+                            priority: 0,
+                          },
+                        ],
                       },
-                      positionalConstraint: 'EXACTLY',
-                      searchString: internalApiKey,
-                      textTransformations: [
-                        {
-                          type: 'NONE',
-                          priority: 0,
-                        },
-                      ],
                     },
                   },
                 },
               },
             },
-          },
-          action: {
-            block: {
-              customResponse: {
-                responseCode: 429,
-                customResponseBodyKey: 'RoutingAPIThrottledResponseBody',
+            action: {
+              block: {
+                customResponse: {
+                  responseCode: 429,
+                  customResponseBodyKey: 'RoutingAPIThrottledResponseBody',
+                },
               },
             },
+            visibilityConfig: {
+              sampledRequestsEnabled: true,
+              cloudWatchMetricsEnabled: true,
+              metricName: 'RoutingAPIIPBasedThrottlingRule',
+            },
           },
-          visibilityConfig: {
-            sampledRequestsEnabled: true,
-            cloudWatchMetricsEnabled: true,
-            metricName: 'RoutingAPIIPBasedThrottlingRule',
-          },
-        },
-      ],
-    })
+        ],
+      })
 
-    const region = cdk.Stack.of(this).region
-    const apiArn = `arn:aws:apigateway:${region}::/restapis/${api.restApiId}/stages/${api.deploymentStage.stageName}`
+      const region = cdk.Stack.of(this).region
+      const apiArn = `arn:aws:apigateway:${region}::/restapis/${api.restApiId}/stages/${api.deploymentStage.stageName}`
 
-    new aws_waf.CfnWebACLAssociation(this, 'RoutingAPIIPThrottlingAssociation', {
-      resourceArn: apiArn,
-      webAclArn: ipThrottlingACL.getAtt('Arn').toString(),
-    })
+      new aws_waf.CfnWebACLAssociation(this, 'RoutingAPIIPThrottlingAssociation', {
+        resourceArn: apiArn,
+        webAclArn: ipThrottlingACL.getAtt('Arn').toString(),
+      })
+    }
 
-    new RoutingDashboardStack(this, 'RoutingDashboardStack', {
-      apiName: api.restApiName,
-      routingLambdaName: routingLambda.functionName,
-      poolCacheLambdaNameArray,
-      ipfsPoolCacheLambdaName: ipfsPoolCachingLambda ? ipfsPoolCachingLambda.functionName : undefined,
-    })
+    if (enableMonitoring) {
+      new RoutingDashboardStack(this, 'RoutingDashboardStack', {
+        apiName: api.restApiName,
+        routingLambdaName: routingLambda.functionName,
+        poolCacheLambdaNameArray,
+        ipfsPoolCacheLambdaName: ipfsPoolCachingLambda ? ipfsPoolCachingLambda.functionName : undefined,
+      })
 
-    new RpcGatewayDashboardStack(this, 'RpcGatewayDashboardStack')
-    new RpcGatewayFallbackStack(this, 'RpcGatewayFallbackStack', { rpcProviderHealthStateDynamoDb })
+      new RpcGatewayDashboardStack(this, 'RpcGatewayDashboardStack')
+    }
+
+    // Not gated by enableMonitoring: its alarms trigger the RPC provider fallback Lambda (functional, not monitoring).
+    new RpcGatewayFallbackStack(this, 'RpcGatewayFallbackStack', { rpcProviderHealthStateDynamoDb, enableMonitoring })
 
     const lambdaIntegration = new aws_apigateway.LambdaIntegration(routingLambdaAlias)
 
@@ -265,293 +279,203 @@ export class RoutingAPIStack extends cdk.Stack {
     })
     quote.addMethod('GET', lambdaIntegration)
 
-    // All alarms default to GreaterThanOrEqualToThreshold for when to be triggered.
-    const apiAlarm5xxSev2 = new aws_cloudwatch.Alarm(this, 'RoutingAPI-SEV2-5XXAlarm', {
-      alarmName: 'RoutingAPI-SEV2-5XX',
-      metric: api.metricServerError({
-        period: Duration.minutes(5),
-        // For this metric 'avg' represents error rate.
-        statistic: 'avg',
-      }),
-      threshold: 0.02,
-      // Beta has much less traffic so is more susceptible to transient errors.
-      evaluationPeriods: stage == STAGE.BETA ? 5 : 3,
-    })
-
-    const apiAlarm5xxSev3 = new aws_cloudwatch.Alarm(this, 'RoutingAPI-SEV3-5XXAlarm', {
-      alarmName: 'RoutingAPI-SEV3-5XX',
-      metric: api.metricServerError({
-        period: Duration.minutes(5),
-        // For this metric 'avg' represents error rate.
-        statistic: 'avg',
-      }),
-      threshold: 0.01,
-      // Beta has much less traffic so is more susceptible to transient errors.
-      evaluationPeriods: stage == STAGE.BETA ? 5 : 3,
-    })
-
-    const apiAlarm4xxSev2 = new aws_cloudwatch.Alarm(this, 'RoutingAPI-SEV2-4XXAlarm', {
-      alarmName: 'RoutingAPI-SEV2-4XX',
-      metric: api.metricClientError({
-        period: Duration.minutes(5),
-        statistic: 'avg',
-      }),
-      threshold: 0.6,
-      evaluationPeriods: 3,
-    })
-
-    const apiAlarm4xxSev3 = new aws_cloudwatch.Alarm(this, 'RoutingAPI-SEV3-4XXAlarm', {
-      alarmName: 'RoutingAPI-SEV3-4XX',
-      metric: api.metricClientError({
-        period: Duration.minutes(5),
-        statistic: 'avg',
-      }),
-      threshold: 0.4,
-      evaluationPeriods: 3,
-    })
-
-    const apiAlarmLatencySev2 = new aws_cloudwatch.Alarm(this, 'RoutingAPI-SEV2-Latency', {
-      alarmName: 'RoutingAPI-SEV2-Latency',
-      metric: api.metricLatency({
-        period: Duration.minutes(5),
-        statistic: 'p90',
-      }),
-      threshold: 6500,
-      evaluationPeriods: 3,
-    })
-
-    const apiAlarmLatencySev3 = new aws_cloudwatch.Alarm(this, 'RoutingAPI-SEV3-Latency', {
-      alarmName: 'RoutingAPI-SEV3-Latency',
-      metric: api.metricLatency({
-        period: Duration.minutes(5),
-        statistic: 'p90',
-      }),
-      threshold: 3500,
-      evaluationPeriods: 3,
-    })
-
-    // Simulations can fail for valid reasons. For example, if the simulation reverts due
-    // to slippage checks (can happen with FOT tokens sometimes since our quoter does not
-    // account for the fees taken during transfer when we show the user the quote).
-    //
-    // For this reason we only alert on SEV3 to avoid unnecessary pages.
-    const simulationAlarmSev3 = new aws_cloudwatch.Alarm(this, 'RoutingAPI-SEV3-Simulation', {
-      alarmName: 'RoutingAPI-SEV3-Simulation',
-      metric: new MathExpression({
-        expression: '100*(simulationFailed/simulationRequested)',
-        period: Duration.minutes(30),
-        usingMetrics: {
-          simulationRequested: new aws_cloudwatch.Metric({
-            namespace: 'Uniswap',
-            metricName: `Simulation Requested`,
-            dimensionsMap: { Service: 'RoutingAPI' },
-            unit: aws_cloudwatch.Unit.COUNT,
-            statistic: 'sum',
-          }),
-          simulationFailed: new aws_cloudwatch.Metric({
-            namespace: 'Uniswap',
-            metricName: `SimulationFailed`,
-            dimensionsMap: { Service: 'RoutingAPI' },
-            unit: aws_cloudwatch.Unit.COUNT,
-            statistic: 'sum',
-          }),
-        },
-      }),
-      threshold: 20,
-      evaluationPeriods: 3,
-      treatMissingData: aws_cloudwatch.TreatMissingData.NOT_BREACHING, // Missing data points are treated as "good" and within the threshold
-    })
-
-    // Create an alarm for when GraphQLTokenFeeFetcherFetchFeesFailure rate goes above 15%.
-    // We do have on chain fallback in place of GQL failure, but we want to be alerted if the failure rate is high to take action.
-    // For this reason we only alert on SEV3.
-    // const graphqlTokenFeeFetcherErrorRateSev3 = new aws_cloudwatch.Alarm(
-    //   this,
-    //   'RoutingAPI-SEV3-GQLTokenFeeFetcherFailureRate',
-    //   {
-    //     alarmName: 'RoutingAPI-SEV3-GQLTokenFeeFetcherFailureRate',
-    //     metric: new MathExpression({
-    //       expression:
-    //         '100*(graphQLTokenFeeFetcherFetchFeesFailure/(graphQLTokenFeeFetcherFetchFeesSuccess+graphQLTokenFeeFetcherFetchFeesFailure))',
-    //       period: Duration.minutes(5),
-    //       usingMetrics: {
-    //         graphQLTokenFeeFetcherFetchFeesSuccess: new aws_cloudwatch.Metric({
-    //           namespace: 'Uniswap',
-    //           metricName: `GraphQLTokenFeeFetcherFetchFeesSuccess`,
-    //           dimensionsMap: { Service: 'RoutingAPI' },
-    //           unit: aws_cloudwatch.Unit.COUNT,
-    //           statistic: 'sum',
-    //         }),
-    //         graphQLTokenFeeFetcherFetchFeesFailure: new aws_cloudwatch.Metric({
-    //           namespace: 'Uniswap',
-    //           metricName: `GraphQLTokenFeeFetcherFetchFeesFailure`,
-    //           dimensionsMap: { Service: 'RoutingAPI' },
-    //           unit: aws_cloudwatch.Unit.COUNT,
-    //           statistic: 'sum',
-    //         }),
-    //       },
-    //     }),
-    //     threshold: 15,
-    //     evaluationPeriods: 3,
-    //     treatMissingData: aws_cloudwatch.TreatMissingData.NOT_BREACHING, // Missing data points are treated as "good" and within the threshold
-    //   }
-    // )
-
-    // Alarms for high 400 error rate for each chain
-    const percent4XXByChainAlarm: cdk.aws_cloudwatch.Alarm[] = []
-    // alarmConfig.chainsMonitored && alarmConfig.chainsMonitored.forEach((chainId) => {
-    //   if (CHAINS_NOT_MONITORED.includes(chainId)) {
-    //     return
-    //   }
-    //   const alarmName = `RoutingAPI-SEV3-4XXAlarm-ChainId: ${chainId.toString()}`
-    //   // We only want to alert if the volume is high enough over default period (5m) for 4xx errors (no route).
-    //   const invocationsThreshold = 500
-    //   const metric = new MathExpression({
-    //     expression: `IF(invocations > ${invocationsThreshold}, 100*(response400/invocations), 0)`,
-    //     usingMetrics: {
-    //       invocations: new aws_cloudwatch.Metric({
-    //         namespace: 'Uniswap',
-    //         metricName: `GET_QUOTE_REQUESTED_CHAINID: ${chainId.toString()}`,
-    //         dimensionsMap: { Service: 'RoutingAPI' },
-    //         unit: aws_cloudwatch.Unit.COUNT,
-    //         statistic: 'sum',
-    //       }),
-    //       response400: new aws_cloudwatch.Metric({
-    //         namespace: 'Uniswap',
-    //         metricName: `GET_QUOTE_400_CHAINID: ${chainId.toString()}`,
-    //         dimensionsMap: { Service: 'RoutingAPI' },
-    //         unit: aws_cloudwatch.Unit.COUNT,
-    //         statistic: 'sum',
-    //       }),
-    //     },
-    //   })
-    //   const alarm = new aws_cloudwatch.Alarm(this, alarmName, {
-    //     alarmName,
-    //     metric,
-    //     threshold: 80,
-    //     evaluationPeriods: 2,
-    //   })
-    //   percent4XXByChainAlarm.push(alarm)
-    // })
-
-    // Alarms for high 500 error rate for each chain
-    const successRateByChainAlarm: cdk.aws_cloudwatch.Alarm[] = []
-    // alarmConfig.chainsMonitored && alarmConfig.chainsMonitored.forEach((chainId) => {
-    //   if (CHAINS_NOT_MONITORED.includes(chainId)) {
-    //     return
-    //   }
-    //   const alarmName = `RoutingAPI-SEV2-SuccessRate-Alarm-ChainId: ${chainId.toString()}`
-    //   const metric = new MathExpression({
-    //     expression: '100*(response200/(invocations-response400))',
-    //     usingMetrics: {
-    //       invocations: new aws_cloudwatch.Metric({
-    //         namespace: 'Uniswap',
-    //         metricName: `GET_QUOTE_REQUESTED_CHAINID: ${chainId.toString()}`,
-    //         dimensionsMap: { Service: 'RoutingAPI' },
-    //         unit: aws_cloudwatch.Unit.COUNT,
-    //         statistic: 'sum',
-    //       }),
-    //       response400: new aws_cloudwatch.Metric({
-    //         namespace: 'Uniswap',
-    //         metricName: `GET_QUOTE_400_CHAINID: ${chainId.toString()}`,
-    //         dimensionsMap: { Service: 'RoutingAPI' },
-    //         unit: aws_cloudwatch.Unit.COUNT,
-    //         statistic: 'sum',
-    //       }),
-    //       response200: new aws_cloudwatch.Metric({
-    //         namespace: 'Uniswap',
-    //         metricName: `GET_QUOTE_200_CHAINID: ${chainId.toString()}`,
-    //         dimensionsMap: { Service: 'RoutingAPI' },
-    //         unit: aws_cloudwatch.Unit.COUNT,
-    //         statistic: 'sum',
-    //       }),
-    //     },
-    //   })
-    //   const alarm = new aws_cloudwatch.Alarm(this, alarmName, {
-    //     alarmName,
-    //     metric,
-    //     comparisonOperator: ComparisonOperator.LESS_THAN_OR_EQUAL_TO_THRESHOLD,
-    //     threshold: 95, // This is alarm will trigger if the SR is less than or equal to 95%
-    //     evaluationPeriods: 2,
-    //   })
-    //   successRateByChainAlarm.push(alarm)
-    // })
-
-    // Alarms for high 500 error rate for each request source
-    const successRateByRequestSourceAlarm: cdk.aws_cloudwatch.Alarm[] = []
-    REQUEST_SOURCES.forEach((requestSource) => {
-      if (REQUEST_SOURCES_NOT_MONITORED.includes(requestSource) || DISABLE_ANY_SOURCE) {
-        return
-      }
-      const alarmName = `RoutingAPI-SEV2-SuccessRate-Alarm-RequestSource: ${requestSource.toString()}`
-      const metric = new MathExpression({
-        expression: '100*(response200/(invocations-response400))',
-        usingMetrics: {
-          invocations: new aws_cloudwatch.Metric({
-            namespace: 'Uniswap',
-            metricName: `GET_QUOTE_REQUEST_SOURCE: ${requestSource.toString()}`,
-            dimensionsMap: { Service: 'RoutingAPI' },
-            unit: aws_cloudwatch.Unit.COUNT,
-            statistic: 'sum',
-          }),
-          response400: new aws_cloudwatch.Metric({
-            namespace: 'Uniswap',
-            metricName: `GET_QUOTE_400_REQUEST_SOURCE: ${requestSource.toString()}`,
-            dimensionsMap: { Service: 'RoutingAPI' },
-            unit: aws_cloudwatch.Unit.COUNT,
-            statistic: 'sum',
-          }),
-          response200: new aws_cloudwatch.Metric({
-            namespace: 'Uniswap',
-            metricName: `GET_QUOTE_200_REQUEST_SOURCE: ${requestSource.toString()}`,
-            dimensionsMap: { Service: 'RoutingAPI' },
-            unit: aws_cloudwatch.Unit.COUNT,
-            statistic: 'sum',
-          }),
-        },
+    if (enableMonitoring) {
+      // All alarms default to GreaterThanOrEqualToThreshold for when to be triggered.
+      const apiAlarm5xxSev2 = new aws_cloudwatch.Alarm(this, 'RoutingAPI-SEV2-5XXAlarm', {
+        alarmName: 'RoutingAPI-SEV2-5XX',
+        metric: api.metricServerError({
+          period: Duration.minutes(5),
+          // For this metric 'avg' represents error rate.
+          statistic: 'avg',
+        }),
+        threshold: 0.02,
+        // Beta has much less traffic so is more susceptible to transient errors.
+        evaluationPeriods: stage == STAGE.BETA ? 5 : 3,
       })
-      const alarm = new aws_cloudwatch.Alarm(this, alarmName, {
-        alarmName,
-        metric,
-        comparisonOperator: ComparisonOperator.LESS_THAN_OR_EQUAL_TO_THRESHOLD,
-        threshold: 95, // This is alarm will trigger if the SR is less than or equal to 95%
-        evaluationPeriods: 2,
+
+      const apiAlarm5xxSev3 = new aws_cloudwatch.Alarm(this, 'RoutingAPI-SEV3-5XXAlarm', {
+        alarmName: 'RoutingAPI-SEV3-5XX',
+        metric: api.metricServerError({
+          period: Duration.minutes(5),
+          // For this metric 'avg' represents error rate.
+          statistic: 'avg',
+        }),
+        threshold: 0.01,
+        // Beta has much less traffic so is more susceptible to transient errors.
+        evaluationPeriods: stage == STAGE.BETA ? 5 : 3,
       })
-      successRateByRequestSourceAlarm.push(alarm)
-    })
 
-    // Alarms for high 500 error rate for each request source and chain id
-    const successRateByRequestSourceAndChainIdAlarm: cdk.aws_cloudwatch.Alarm[] = []
-    REQUEST_SOURCES.forEach((requestSource) => {
-      if (REQUEST_SOURCES_NOT_MONITORED.includes(requestSource) || DISABLE_ANY_SOURCE) {
-        return
-      }
+      const apiAlarm4xxSev2 = new aws_cloudwatch.Alarm(this, 'RoutingAPI-SEV2-4XXAlarm', {
+        alarmName: 'RoutingAPI-SEV2-4XX',
+        metric: api.metricClientError({
+          period: Duration.minutes(5),
+          statistic: 'avg',
+        }),
+        threshold: 0.6,
+        evaluationPeriods: 3,
+      })
 
+      const apiAlarm4xxSev3 = new aws_cloudwatch.Alarm(this, 'RoutingAPI-SEV3-4XXAlarm', {
+        alarmName: 'RoutingAPI-SEV3-4XX',
+        metric: api.metricClientError({
+          period: Duration.minutes(5),
+          statistic: 'avg',
+        }),
+        threshold: 0.4,
+        evaluationPeriods: 3,
+      })
+
+      const apiAlarmLatencySev2 = new aws_cloudwatch.Alarm(this, 'RoutingAPI-SEV2-Latency', {
+        alarmName: 'RoutingAPI-SEV2-Latency',
+        metric: api.metricLatency({
+          period: Duration.minutes(5),
+          statistic: 'p90',
+        }),
+        threshold: 6500,
+        evaluationPeriods: 3,
+      })
+
+      const apiAlarmLatencySev3 = new aws_cloudwatch.Alarm(this, 'RoutingAPI-SEV3-Latency', {
+        alarmName: 'RoutingAPI-SEV3-Latency',
+        metric: api.metricLatency({
+          period: Duration.minutes(5),
+          statistic: 'p90',
+        }),
+        threshold: 3500,
+        evaluationPeriods: 3,
+      })
+
+      // Simulations can fail for valid reasons. For example, if the simulation reverts due
+      // to slippage checks (can happen with FOT tokens sometimes since our quoter does not
+      // account for the fees taken during transfer when we show the user the quote).
+      //
+      // For this reason we only alert on SEV3 to avoid unnecessary pages.
+      const simulationAlarmSev3 = new aws_cloudwatch.Alarm(this, 'RoutingAPI-SEV3-Simulation', {
+        alarmName: 'RoutingAPI-SEV3-Simulation',
+        metric: new MathExpression({
+          expression: '100*(simulationFailed/simulationRequested)',
+          period: Duration.minutes(30),
+          usingMetrics: {
+            simulationRequested: new aws_cloudwatch.Metric({
+              namespace: 'Uniswap',
+              metricName: `Simulation Requested`,
+              dimensionsMap: { Service: 'RoutingAPI' },
+              unit: aws_cloudwatch.Unit.COUNT,
+              statistic: 'sum',
+            }),
+            simulationFailed: new aws_cloudwatch.Metric({
+              namespace: 'Uniswap',
+              metricName: `SimulationFailed`,
+              dimensionsMap: { Service: 'RoutingAPI' },
+              unit: aws_cloudwatch.Unit.COUNT,
+              statistic: 'sum',
+            }),
+          },
+        }),
+        threshold: 20,
+        evaluationPeriods: 3,
+        treatMissingData: aws_cloudwatch.TreatMissingData.NOT_BREACHING, // Missing data points are treated as "good" and within the threshold
+      })
+
+      // Create an alarm for when GraphQLTokenFeeFetcherFetchFeesFailure rate goes above 15%.
+      // We do have on chain fallback in place of GQL failure, but we want to be alerted if the failure rate is high to take action.
+      // For this reason we only alert on SEV3.
+      // const graphqlTokenFeeFetcherErrorRateSev3 = new aws_cloudwatch.Alarm(
+      //   this,
+      //   'RoutingAPI-SEV3-GQLTokenFeeFetcherFailureRate',
+      //   {
+      //     alarmName: 'RoutingAPI-SEV3-GQLTokenFeeFetcherFailureRate',
+      //     metric: new MathExpression({
+      //       expression:
+      //         '100*(graphQLTokenFeeFetcherFetchFeesFailure/(graphQLTokenFeeFetcherFetchFeesSuccess+graphQLTokenFeeFetcherFetchFeesFailure))',
+      //       period: Duration.minutes(5),
+      //       usingMetrics: {
+      //         graphQLTokenFeeFetcherFetchFeesSuccess: new aws_cloudwatch.Metric({
+      //           namespace: 'Uniswap',
+      //           metricName: `GraphQLTokenFeeFetcherFetchFeesSuccess`,
+      //           dimensionsMap: { Service: 'RoutingAPI' },
+      //           unit: aws_cloudwatch.Unit.COUNT,
+      //           statistic: 'sum',
+      //         }),
+      //         graphQLTokenFeeFetcherFetchFeesFailure: new aws_cloudwatch.Metric({
+      //           namespace: 'Uniswap',
+      //           metricName: `GraphQLTokenFeeFetcherFetchFeesFailure`,
+      //           dimensionsMap: { Service: 'RoutingAPI' },
+      //           unit: aws_cloudwatch.Unit.COUNT,
+      //           statistic: 'sum',
+      //         }),
+      //       },
+      //     }),
+      //     threshold: 15,
+      //     evaluationPeriods: 3,
+      //     treatMissingData: aws_cloudwatch.TreatMissingData.NOT_BREACHING, // Missing data points are treated as "good" and within the threshold
+      //   }
+      // )
+
+      // Alarms for high 400 error rate for each chain
+      const percent4XXByChainAlarm: cdk.aws_cloudwatch.Alarm[] = []
       // alarmConfig.chainsMonitored && alarmConfig.chainsMonitored.forEach((chainId) => {
       //   if (CHAINS_NOT_MONITORED.includes(chainId)) {
       //     return
       //   }
-      //   const alarmName = `RoutingAPI-SEV3-SuccessRate-Alarm-RequestSource-ChainId: ${requestSource.toString()} ${chainId}`
+      //   const alarmName = `RoutingAPI-SEV3-4XXAlarm-ChainId: ${chainId.toString()}`
+      //   // We only want to alert if the volume is high enough over default period (5m) for 4xx errors (no route).
+      //   const invocationsThreshold = 500
       //   const metric = new MathExpression({
-      //     expression: '100*(response200/(invocations-response400))',
+      //     expression: `IF(invocations > ${invocationsThreshold}, 100*(response400/invocations), 0)`,
       //     usingMetrics: {
       //       invocations: new aws_cloudwatch.Metric({
       //         namespace: 'Uniswap',
-      //         metricName: `GET_QUOTE_REQUEST_SOURCE_AND_CHAINID: ${requestSource.toString()} ${chainId}`,
+      //         metricName: `GET_QUOTE_REQUESTED_CHAINID: ${chainId.toString()}`,
       //         dimensionsMap: { Service: 'RoutingAPI' },
       //         unit: aws_cloudwatch.Unit.COUNT,
       //         statistic: 'sum',
       //       }),
       //       response400: new aws_cloudwatch.Metric({
       //         namespace: 'Uniswap',
-      //         metricName: `GET_QUOTE_400_REQUEST_SOURCE_AND_CHAINID: ${requestSource.toString()} ${chainId}`,
+      //         metricName: `GET_QUOTE_400_CHAINID: ${chainId.toString()}`,
+      //         dimensionsMap: { Service: 'RoutingAPI' },
+      //         unit: aws_cloudwatch.Unit.COUNT,
+      //         statistic: 'sum',
+      //       }),
+      //     },
+      //   })
+      //   const alarm = new aws_cloudwatch.Alarm(this, alarmName, {
+      //     alarmName,
+      //     metric,
+      //     threshold: 80,
+      //     evaluationPeriods: 2,
+      //   })
+      //   percent4XXByChainAlarm.push(alarm)
+      // })
+
+      // Alarms for high 500 error rate for each chain
+      const successRateByChainAlarm: cdk.aws_cloudwatch.Alarm[] = []
+      // alarmConfig.chainsMonitored && alarmConfig.chainsMonitored.forEach((chainId) => {
+      //   if (CHAINS_NOT_MONITORED.includes(chainId)) {
+      //     return
+      //   }
+      //   const alarmName = `RoutingAPI-SEV2-SuccessRate-Alarm-ChainId: ${chainId.toString()}`
+      //   const metric = new MathExpression({
+      //     expression: '100*(response200/(invocations-response400))',
+      //     usingMetrics: {
+      //       invocations: new aws_cloudwatch.Metric({
+      //         namespace: 'Uniswap',
+      //         metricName: `GET_QUOTE_REQUESTED_CHAINID: ${chainId.toString()}`,
+      //         dimensionsMap: { Service: 'RoutingAPI' },
+      //         unit: aws_cloudwatch.Unit.COUNT,
+      //         statistic: 'sum',
+      //       }),
+      //       response400: new aws_cloudwatch.Metric({
+      //         namespace: 'Uniswap',
+      //         metricName: `GET_QUOTE_400_CHAINID: ${chainId.toString()}`,
       //         dimensionsMap: { Service: 'RoutingAPI' },
       //         unit: aws_cloudwatch.Unit.COUNT,
       //         statistic: 'sum',
       //       }),
       //       response200: new aws_cloudwatch.Metric({
       //         namespace: 'Uniswap',
-      //         metricName: `GET_QUOTE_200_REQUEST_SOURCE_AND_CHAINID: ${requestSource.toString()} ${chainId}`,
+      //         metricName: `GET_QUOTE_200_CHAINID: ${chainId.toString()}`,
       //         dimensionsMap: { Service: 'RoutingAPI' },
       //         unit: aws_cloudwatch.Unit.COUNT,
       //         statistic: 'sum',
@@ -565,33 +489,125 @@ export class RoutingAPIStack extends cdk.Stack {
       //     threshold: 95, // This is alarm will trigger if the SR is less than or equal to 95%
       //     evaluationPeriods: 2,
       //   })
-      //   successRateByRequestSourceAndChainIdAlarm.push(alarm)
+      //   successRateByChainAlarm.push(alarm)
       // })
-    })
 
-    if (chatbotSNSArn && !DISABLE_CHATBOT) {
-      const chatBotTopic = aws_sns.Topic.fromTopicArn(this, 'ChatbotTopic', chatbotSNSArn)
-      apiAlarm5xxSev2.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
-      apiAlarm4xxSev2.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
-      apiAlarmLatencySev2.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
-      apiAlarm5xxSev3.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
-      apiAlarm4xxSev3.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
-      apiAlarmLatencySev3.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
-      simulationAlarmSev3.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
-      // graphqlTokenFeeFetcherErrorRateSev3.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+      // Alarms for high 500 error rate for each request source
+      const successRateByRequestSourceAlarm: cdk.aws_cloudwatch.Alarm[] = []
+      REQUEST_SOURCES.forEach((requestSource) => {
+        if (REQUEST_SOURCES_NOT_MONITORED.includes(requestSource) || DISABLE_ANY_SOURCE) {
+          return
+        }
+        const alarmName = `RoutingAPI-SEV2-SuccessRate-Alarm-RequestSource: ${requestSource.toString()}`
+        const metric = new MathExpression({
+          expression: '100*(response200/(invocations-response400))',
+          usingMetrics: {
+            invocations: new aws_cloudwatch.Metric({
+              namespace: 'Uniswap',
+              metricName: `GET_QUOTE_REQUEST_SOURCE: ${requestSource.toString()}`,
+              dimensionsMap: { Service: 'RoutingAPI' },
+              unit: aws_cloudwatch.Unit.COUNT,
+              statistic: 'sum',
+            }),
+            response400: new aws_cloudwatch.Metric({
+              namespace: 'Uniswap',
+              metricName: `GET_QUOTE_400_REQUEST_SOURCE: ${requestSource.toString()}`,
+              dimensionsMap: { Service: 'RoutingAPI' },
+              unit: aws_cloudwatch.Unit.COUNT,
+              statistic: 'sum',
+            }),
+            response200: new aws_cloudwatch.Metric({
+              namespace: 'Uniswap',
+              metricName: `GET_QUOTE_200_REQUEST_SOURCE: ${requestSource.toString()}`,
+              dimensionsMap: { Service: 'RoutingAPI' },
+              unit: aws_cloudwatch.Unit.COUNT,
+              statistic: 'sum',
+            }),
+          },
+        })
+        const alarm = new aws_cloudwatch.Alarm(this, alarmName, {
+          alarmName,
+          metric,
+          comparisonOperator: ComparisonOperator.LESS_THAN_OR_EQUAL_TO_THRESHOLD,
+          threshold: 95, // This is alarm will trigger if the SR is less than or equal to 95%
+          evaluationPeriods: 2,
+        })
+        successRateByRequestSourceAlarm.push(alarm)
+      })
 
-      percent4XXByChainAlarm.forEach((alarm) => {
-        alarm.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+      // Alarms for high 500 error rate for each request source and chain id
+      const successRateByRequestSourceAndChainIdAlarm: cdk.aws_cloudwatch.Alarm[] = []
+      REQUEST_SOURCES.forEach((requestSource) => {
+        if (REQUEST_SOURCES_NOT_MONITORED.includes(requestSource) || DISABLE_ANY_SOURCE) {
+          return
+        }
+
+        // alarmConfig.chainsMonitored && alarmConfig.chainsMonitored.forEach((chainId) => {
+        //   if (CHAINS_NOT_MONITORED.includes(chainId)) {
+        //     return
+        //   }
+        //   const alarmName = `RoutingAPI-SEV3-SuccessRate-Alarm-RequestSource-ChainId: ${requestSource.toString()} ${chainId}`
+        //   const metric = new MathExpression({
+        //     expression: '100*(response200/(invocations-response400))',
+        //     usingMetrics: {
+        //       invocations: new aws_cloudwatch.Metric({
+        //         namespace: 'Uniswap',
+        //         metricName: `GET_QUOTE_REQUEST_SOURCE_AND_CHAINID: ${requestSource.toString()} ${chainId}`,
+        //         dimensionsMap: { Service: 'RoutingAPI' },
+        //         unit: aws_cloudwatch.Unit.COUNT,
+        //         statistic: 'sum',
+        //       }),
+        //       response400: new aws_cloudwatch.Metric({
+        //         namespace: 'Uniswap',
+        //         metricName: `GET_QUOTE_400_REQUEST_SOURCE_AND_CHAINID: ${requestSource.toString()} ${chainId}`,
+        //         dimensionsMap: { Service: 'RoutingAPI' },
+        //         unit: aws_cloudwatch.Unit.COUNT,
+        //         statistic: 'sum',
+        //       }),
+        //       response200: new aws_cloudwatch.Metric({
+        //         namespace: 'Uniswap',
+        //         metricName: `GET_QUOTE_200_REQUEST_SOURCE_AND_CHAINID: ${requestSource.toString()} ${chainId}`,
+        //         dimensionsMap: { Service: 'RoutingAPI' },
+        //         unit: aws_cloudwatch.Unit.COUNT,
+        //         statistic: 'sum',
+        //       }),
+        //     },
+        //   })
+        //   const alarm = new aws_cloudwatch.Alarm(this, alarmName, {
+        //     alarmName,
+        //     metric,
+        //     comparisonOperator: ComparisonOperator.LESS_THAN_OR_EQUAL_TO_THRESHOLD,
+        //     threshold: 95, // This is alarm will trigger if the SR is less than or equal to 95%
+        //     evaluationPeriods: 2,
+        //   })
+        //   successRateByRequestSourceAndChainIdAlarm.push(alarm)
+        // })
       })
-      successRateByChainAlarm.forEach((alarm) => {
-        alarm.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
-      })
-      successRateByRequestSourceAlarm.forEach((alarm) => {
-        alarm.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
-      })
-      successRateByRequestSourceAndChainIdAlarm.forEach((alarm) => {
-        alarm.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
-      })
+
+      if (chatbotSNSArn && !DISABLE_CHATBOT) {
+        const chatBotTopic = aws_sns.Topic.fromTopicArn(this, 'ChatbotTopic', chatbotSNSArn)
+        apiAlarm5xxSev2.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+        apiAlarm4xxSev2.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+        apiAlarmLatencySev2.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+        apiAlarm5xxSev3.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+        apiAlarm4xxSev3.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+        apiAlarmLatencySev3.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+        simulationAlarmSev3.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+        // graphqlTokenFeeFetcherErrorRateSev3.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+
+        percent4XXByChainAlarm.forEach((alarm) => {
+          alarm.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+        })
+        successRateByChainAlarm.forEach((alarm) => {
+          alarm.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+        })
+        successRateByRequestSourceAlarm.forEach((alarm) => {
+          alarm.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+        })
+        successRateByRequestSourceAndChainIdAlarm.forEach((alarm) => {
+          alarm.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+        })
+      }
     }
 
     this.url = new CfnOutput(this, 'Url', {
