@@ -26,6 +26,8 @@ export interface RoutingCachingStackProps extends cdk.NestedStackProps {
   pinata_secret?: string
   hosted_zone?: string
   chatbotSNSArn?: string
+  enableAlarms?: boolean // CloudWatch alarms (default: true)
+  enableLambdaInsights?: boolean // Lambda Insights layer (default: true)
   alchemyQueryKey?: string
   alchemyQueryKey2?: string
   graphBaseV4SubgraphId?: string
@@ -204,6 +206,8 @@ export class RoutingCachingStack extends cdk.NestedStack {
       goldskyOptimismV4Id,
       goldskyCeloV4Id,
       goldskyAvalancheV4Id,
+      enableAlarms = true,
+      enableLambdaInsights = true,
     } = props
 
     const chatBotTopic = chatbotSNSArn ? aws_sns.Topic.fromTopicArn(this, 'ChatbotTopic', chatbotSNSArn) : undefined
@@ -336,7 +340,7 @@ export class RoutingCachingStack extends cdk.NestedStack {
             sourceMap: true,
           },
           description: `Pool Cache Lambda for Chain with ChainId ${chainId} and Protocol ${protocol}`,
-          layers: [lambdaLayerVersion],
+          layers: enableLambdaInsights ? [lambdaLayerVersion] : [],
           tracing: aws_lambda.Tracing.ACTIVE,
           environment: {
             VERSION: '5',
@@ -409,42 +413,44 @@ export class RoutingCachingStack extends cdk.NestedStack {
       })
       this.poolCacheBucket2.grantReadWrite(lambda)
       this.poolCacheBucket3.grantReadWrite(lambda)
-      const lambdaAlarmErrorRate = new aws_cloudwatch.Alarm(
-        this,
-        `RoutingAPI-SEV4-PoolCacheToS3LambdaErrorRate-ChainId${chainId}-Protocol${protocol}`,
-        {
-          metric: new MathExpression({
-            expression: '(invocations - errors) < 1',
-            usingMetrics: {
-              invocations: lambda.metricInvocations({
-                period: Duration.minutes(60),
-                statistic: 'sum',
-              }),
-              errors: lambda.metricErrors({
-                period: Duration.minutes(60),
-                statistic: 'sum',
-              }),
-            },
-          }),
-          threshold: protocol === Protocol.V3 ? 50 : 85,
-          evaluationPeriods: protocol === Protocol.V3 ? 12 : 144,
+      if (enableAlarms) {
+        const lambdaAlarmErrorRate = new aws_cloudwatch.Alarm(
+          this,
+          `RoutingAPI-SEV4-PoolCacheToS3LambdaErrorRate-ChainId${chainId}-Protocol${protocol}`,
+          {
+            metric: new MathExpression({
+              expression: '(invocations - errors) < 1',
+              usingMetrics: {
+                invocations: lambda.metricInvocations({
+                  period: Duration.minutes(60),
+                  statistic: 'sum',
+                }),
+                errors: lambda.metricErrors({
+                  period: Duration.minutes(60),
+                  statistic: 'sum',
+                }),
+              },
+            }),
+            threshold: protocol === Protocol.V3 ? 50 : 85,
+            evaluationPeriods: protocol === Protocol.V3 ? 12 : 144,
+          }
+        )
+        const lambdaThrottlesErrorRate = new aws_cloudwatch.Alarm(
+          this,
+          `RoutingAPI-PoolCacheToS3LambdaThrottles-ChainId${chainId}-Protocol${protocol}`,
+          {
+            metric: lambda.metricThrottles({
+              period: Duration.minutes(5),
+              statistic: 'sum',
+            }),
+            threshold: 5,
+            evaluationPeriods: 1,
+          }
+        )
+        if (chatBotTopic) {
+          lambdaAlarmErrorRate.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+          lambdaThrottlesErrorRate.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
         }
-      )
-      const lambdaThrottlesErrorRate = new aws_cloudwatch.Alarm(
-        this,
-        `RoutingAPI-PoolCacheToS3LambdaThrottles-ChainId${chainId}-Protocol${protocol}`,
-        {
-          metric: lambda.metricThrottles({
-            period: Duration.minutes(5),
-            statistic: 'sum',
-          }),
-          threshold: 5,
-          evaluationPeriods: 1,
-        }
-      )
-      if (chatBotTopic) {
-        lambdaAlarmErrorRate.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
-        lambdaThrottlesErrorRate.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
       }
       this.poolCacheLambdaNameArray.push(lambda.functionName)
     }
@@ -462,13 +468,15 @@ export class RoutingCachingStack extends cdk.NestedStack {
         minify: true,
         sourceMap: true,
       },
-      layers: [
-        aws_lambda.LayerVersion.fromLayerVersionArn(
-          this,
-          'InsightsLayerTokenList',
-          `arn:aws:lambda:${region}:580247275435:layer:LambdaInsightsExtension:14`
-        ),
-      ],
+      layers: enableLambdaInsights
+        ? [
+            aws_lambda.LayerVersion.fromLayerVersionArn(
+              this,
+              'InsightsLayerTokenList',
+              `arn:aws:lambda:${region}:580247275435:layer:LambdaInsightsExtension:14`
+            ),
+          ]
+        : [],
       description: 'Token List Cache Lambda',
       tracing: aws_lambda.Tracing.ACTIVE,
       environment: {

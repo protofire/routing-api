@@ -31,6 +31,8 @@ export interface RoutingLambdaStackProps extends cdk.NestedStackProps {
   tenderlyAccessKey: string
   tenderlyNodeApiKey: string
   chatbotSNSArn?: string
+  enableAlarms?: boolean // CloudWatch alarms (default: true)
+  enableLambdaInsights?: boolean // Lambda Insights layer and IAM policy (default: true)
   routesDynamoDb: aws_dynamodb.Table
   routesDbCachingRequestFlagDynamoDb: aws_dynamodb.Table
   cachedRoutesDynamoDb: aws_dynamodb.Table
@@ -60,6 +62,8 @@ export class RoutingLambdaStack extends cdk.NestedStack {
       provisionedConcurrency,
       ethGasStationInfoUrl,
       chatbotSNSArn,
+      enableAlarms = true,
+      enableLambdaInsights = true,
       tenderlyUser,
       tenderlyProject,
       tenderlyAccessKey,
@@ -86,7 +90,9 @@ export class RoutingLambdaStack extends cdk.NestedStack {
       managedPolicies: [
         aws_iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaBasicExecutionRole'),
         aws_iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaRole'),
-        aws_iam.ManagedPolicy.fromAwsManagedPolicyName('CloudWatchLambdaInsightsExecutionRolePolicy'),
+        ...(enableLambdaInsights
+          ? [aws_iam.ManagedPolicy.fromAwsManagedPolicyName('CloudWatchLambdaInsightsExecutionRolePolicy')]
+          : []),
         aws_iam.ManagedPolicy.fromAwsManagedPolicyName('AWSXRayDaemonWriteAccess'),
       ],
     })
@@ -156,13 +162,15 @@ export class RoutingLambdaStack extends cdk.NestedStack {
         GQL_H_ORGN: uniGraphQLHeaderOrigin,
         ...jsonRpcProviders,
       },
-      layers: [
-        aws_lambda.LayerVersion.fromLayerVersionArn(
-          this,
-          'CachingInsightsLayer',
-          `arn:aws:lambda:${region}:580247275435:layer:LambdaInsightsExtension:14`
-        ),
-      ],
+      layers: enableLambdaInsights
+        ? [
+            aws_lambda.LayerVersion.fromLayerVersionArn(
+              this,
+              'CachingInsightsLayer',
+              `arn:aws:lambda:${region}:580247275435:layer:LambdaInsightsExtension:14`
+            ),
+          ]
+        : [],
       tracing: aws_lambda.Tracing.ACTIVE,
       logRetention: RetentionDays.TWO_WEEKS,
     })
@@ -222,77 +230,81 @@ export class RoutingLambdaStack extends cdk.NestedStack {
         CACHING_ROUTING_LAMBDA_FUNCTION_NAME: cachingRoutingLambda.functionName,
         ...jsonRpcProviders,
       },
-      layers: [
-        aws_lambda.LayerVersion.fromLayerVersionArn(
-          this,
-          'InsightsLayer',
-          `arn:aws:lambda:${region}:580247275435:layer:LambdaInsightsExtension:14`
-        ),
-      ],
+      layers: enableLambdaInsights
+        ? [
+            aws_lambda.LayerVersion.fromLayerVersionArn(
+              this,
+              'InsightsLayer',
+              `arn:aws:lambda:${region}:580247275435:layer:LambdaInsightsExtension:14`
+            ),
+          ]
+        : [],
       tracing: aws_lambda.Tracing.ACTIVE,
       logRetention: RetentionDays.TWO_WEEKS,
     })
 
-    const cachingLambdaAlarmErrorRate = new aws_cloudwatch.Alarm(this, 'CachingRoutingAPI-LambdaErrorRate', {
-      metric: new aws_cloudwatch.MathExpression({
-        expression: 'errors / invocations',
-        usingMetrics: {
-          errors: cachingRoutingLambda.metricErrors({
-            period: Duration.minutes(5),
-            statistic: 'avg',
-          }),
-          invocations: cachingRoutingLambda.metricInvocations({
-            period: Duration.minutes(5),
-            statistic: 'avg',
-          }),
-        },
-      }),
-      threshold: 0.05,
-      evaluationPeriods: 3,
-    })
-    const lambdaAlarmErrorRate = new aws_cloudwatch.Alarm(this, 'RoutingAPI-LambdaErrorRate', {
-      metric: new aws_cloudwatch.MathExpression({
-        expression: 'errors / invocations',
-        usingMetrics: {
-          errors: this.routingLambda.metricErrors({
-            period: Duration.minutes(5),
-            statistic: 'avg',
-          }),
-          invocations: this.routingLambda.metricInvocations({
-            period: Duration.minutes(5),
-            statistic: 'avg',
-          }),
-        },
-      }),
-      threshold: 0.05,
-      evaluationPeriods: 3,
-    })
+    if (enableAlarms) {
+      const cachingLambdaAlarmErrorRate = new aws_cloudwatch.Alarm(this, 'CachingRoutingAPI-LambdaErrorRate', {
+        metric: new aws_cloudwatch.MathExpression({
+          expression: 'errors / invocations',
+          usingMetrics: {
+            errors: cachingRoutingLambda.metricErrors({
+              period: Duration.minutes(5),
+              statistic: 'avg',
+            }),
+            invocations: cachingRoutingLambda.metricInvocations({
+              period: Duration.minutes(5),
+              statistic: 'avg',
+            }),
+          },
+        }),
+        threshold: 0.05,
+        evaluationPeriods: 3,
+      })
+      const lambdaAlarmErrorRate = new aws_cloudwatch.Alarm(this, 'RoutingAPI-LambdaErrorRate', {
+        metric: new aws_cloudwatch.MathExpression({
+          expression: 'errors / invocations',
+          usingMetrics: {
+            errors: this.routingLambda.metricErrors({
+              period: Duration.minutes(5),
+              statistic: 'avg',
+            }),
+            invocations: this.routingLambda.metricInvocations({
+              period: Duration.minutes(5),
+              statistic: 'avg',
+            }),
+          },
+        }),
+        threshold: 0.05,
+        evaluationPeriods: 3,
+      })
 
-    const cachingLambdaThrottlesErrorRate = new aws_cloudwatch.Alarm(this, 'CachingRoutingAPI-LambdaThrottles', {
-      metric: cachingRoutingLambda.metricThrottles({
-        period: Duration.minutes(5),
-        statistic: 'sum',
-      }),
-      threshold: 10,
-      evaluationPeriods: 3,
-    })
-    const lambdaThrottlesErrorRate = new aws_cloudwatch.Alarm(this, 'RoutingAPI-LambdaThrottles', {
-      metric: this.routingLambda.metricThrottles({
-        period: Duration.minutes(5),
-        statistic: 'sum',
-      }),
-      threshold: 10,
-      evaluationPeriods: 3,
-    })
+      const cachingLambdaThrottlesErrorRate = new aws_cloudwatch.Alarm(this, 'CachingRoutingAPI-LambdaThrottles', {
+        metric: cachingRoutingLambda.metricThrottles({
+          period: Duration.minutes(5),
+          statistic: 'sum',
+        }),
+        threshold: 10,
+        evaluationPeriods: 3,
+      })
+      const lambdaThrottlesErrorRate = new aws_cloudwatch.Alarm(this, 'RoutingAPI-LambdaThrottles', {
+        metric: this.routingLambda.metricThrottles({
+          period: Duration.minutes(5),
+          statistic: 'sum',
+        }),
+        threshold: 10,
+        evaluationPeriods: 3,
+      })
 
-    if (chatbotSNSArn) {
-      const chatBotTopic = aws_sns.Topic.fromTopicArn(this, 'ChatbotTopic', chatbotSNSArn)
+      if (chatbotSNSArn) {
+        const chatBotTopic = aws_sns.Topic.fromTopicArn(this, 'ChatbotTopic', chatbotSNSArn)
 
-      cachingLambdaAlarmErrorRate.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
-      lambdaAlarmErrorRate.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+        cachingLambdaAlarmErrorRate.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+        lambdaAlarmErrorRate.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
 
-      cachingLambdaThrottlesErrorRate.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
-      lambdaThrottlesErrorRate.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+        cachingLambdaThrottlesErrorRate.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+        lambdaThrottlesErrorRate.addAlarmAction(new aws_cloudwatch_actions.SnsAction(chatBotTopic))
+      }
     }
 
     const enableProvisionedConcurrency = provisionedConcurrency > 0
