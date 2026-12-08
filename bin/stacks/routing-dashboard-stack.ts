@@ -27,21 +27,38 @@ export interface RoutingDashboardProps extends cdk.NestedStackProps {
   routingLambdaName: string
   poolCacheLambdaNameArray: string[]
   ipfsPoolCacheLambdaName?: string
+  enableDashboards?: boolean // CloudWatch dashboards (default: true)
+  enableContributorInsights?: boolean // Contributor Insights rules used by the dashboards (default: true)
 }
 
 export class RoutingDashboardStack extends cdk.NestedStack {
   constructor(scope: Construct, name: string, props: RoutingDashboardProps) {
     super(scope, name, props)
 
-    const { apiName, routingLambdaName, poolCacheLambdaNameArray, ipfsPoolCacheLambdaName } = props
+    const {
+      apiName,
+      routingLambdaName,
+      poolCacheLambdaNameArray,
+      ipfsPoolCacheLambdaName,
+      enableDashboards = true,
+      enableContributorInsights = true,
+    } = props
     const region = cdk.Stack.of(this).region
+
+    // Each part can be disabled separately; construct IDs are unchanged so enabled resources are not replaced.
+    const addInsightRule = (id: string, ruleProps: cdk.CfnResourceProps) => {
+      if (enableContributorInsights) new cdk.CfnResource(this, id, ruleProps)
+    }
+    const addDashboard = (id: string, dashboardProps: aws_cloudwatch.CfnDashboardProps) => {
+      if (enableDashboards) new aws_cloudwatch.CfnDashboard(this, id, dashboardProps)
+    }
 
     const MAINNETS = SUPPORTED_CHAINS.filter((chain) => !TESTNETS.includes(chain))
 
     // No CDK resource exists for contributor insights at the moment so use raw CloudFormation.
     const REQUESTED_QUOTES_RULE_NAME = 'RequestedQuotes'
     const REQUESTED_QUOTES_BY_CHAIN_RULE_NAME = 'RequestedQuotesByChain'
-    new cdk.CfnResource(this, 'QuoteContributorInsights', {
+    addInsightRule('QuoteContributorInsights', {
       type: 'AWS::CloudWatch::InsightRule',
       properties: {
         RuleBody: JSON.stringify({
@@ -67,7 +84,7 @@ export class RoutingDashboardStack extends cdk.NestedStack {
       },
     })
 
-    new cdk.CfnResource(this, 'QuoteByChainContributorInsights', {
+    addInsightRule('QuoteByChainContributorInsights', {
       type: 'AWS::CloudWatch::InsightRule',
       properties: {
         RuleBody: JSON.stringify({
@@ -578,7 +595,7 @@ export class RoutingDashboardStack extends cdk.NestedStack {
       MAINNETS.concat(TESTNETS)
     ).generateWidgets()
 
-    new aws_cloudwatch.CfnDashboard(this, 'RoutingAPIDashboard', {
+    addDashboard('RoutingAPIDashboard', {
       dashboardName: `RoutingDashboard`,
       dashboardBody: JSON.stringify({
         periodOverride: 'inherit',
@@ -1015,7 +1032,7 @@ export class RoutingDashboardStack extends cdk.NestedStack {
     })
 
     const quoteAmountsWidgets = new QuoteAmountsWidgetsFactory(NAMESPACE, region)
-    new aws_cloudwatch.CfnDashboard(this, 'RoutingAPITrackedPairsDashboard', {
+    addDashboard('RoutingAPITrackedPairsDashboard', {
       dashboardName: 'RoutingAPITrackedPairsDashboard',
       dashboardBody: JSON.stringify({
         periodOverride: 'inherit',
@@ -1024,7 +1041,7 @@ export class RoutingDashboardStack extends cdk.NestedStack {
     })
 
     const cachedRoutesWidgets = new CachedRoutesWidgetsFactory(NAMESPACE, region, routingLambdaName)
-    new aws_cloudwatch.CfnDashboard(this, 'CachedRoutesPerformanceDashboard', {
+    addDashboard('CachedRoutesPerformanceDashboard', {
       dashboardName: 'CachedRoutesPerformanceDashboard',
       dashboardBody: JSON.stringify({
         periodOverride: 'inherit',
@@ -1032,7 +1049,7 @@ export class RoutingDashboardStack extends cdk.NestedStack {
       }),
     })
 
-    new aws_cloudwatch.CfnDashboard(this, 'RoutingAPIQuoteProviderDashboard', {
+    addDashboard('RoutingAPIQuoteProviderDashboard', {
       dashboardName: `RoutingQuoteProviderDashboard`,
       dashboardBody: JSON.stringify({
         periodOverride: 'inherit',
